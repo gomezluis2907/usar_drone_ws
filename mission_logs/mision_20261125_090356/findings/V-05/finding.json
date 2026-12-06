@@ -1,0 +1,21 @@
+{
+  "id": "V-05",
+  "status": "CONFIRMED",
+  "confirmed_at": "2026-11-25T09:07:43",
+  "local_xyz_m": [
+    -5.24,
+    7.03,
+    0.25
+  ],
+  "wgs84": {
+    "lat": 19.332064,
+    "lon": -99.18705,
+    "alt_m": 2240.2
+  },
+  "drone_altitude_m": 4.63,
+  "max_temp_c": 37.82,
+  "confidence": 0.85,
+  "angle_span_deg": 48.8,
+  "observations": 125,
+  "sent_to_cp": true
+}

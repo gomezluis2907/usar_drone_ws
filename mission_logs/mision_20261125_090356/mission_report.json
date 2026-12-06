@@ -1,0 +1,34 @@
+{
+  "session_dir": "/home/gomezluis2907/usar_drone_ws/mission_logs/mision_20261125_090356",
+  "updated_at": "2026-11-25T09:07:43",
+  "confirmed_count": 2,
+  "sd_frames_saved": 75,
+  "findings": [
+    {
+      "id": "V-01",
+      "local_xy": [
+        6.05,
+        -0.04
+      ],
+      "lat": 19.332,
+      "lon": -99.186942,
+      "max_temp_c": 37.82,
+      "angle_span_deg": 42.8,
+      "confirmed_at": "2026-11-25T09:05:55",
+      "sent_to_cp": true
+    },
+    {
+      "id": "V-05",
+      "local_xy": [
+        -5.24,
+        7.03
+      ],
+      "lat": 19.332064,
+      "lon": -99.18705,
+      "max_temp_c": 37.82,
+      "angle_span_deg": 48.8,
+      "confirmed_at": "2026-11-25T09:07:43",
+      "sent_to_cp": true
+    }
+  ]
+}
