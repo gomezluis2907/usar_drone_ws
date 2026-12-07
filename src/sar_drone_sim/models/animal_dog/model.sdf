@@ -1,0 +1,103 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="animal_dog">
+    <static>true</static>
+    <link name="body">
+      <pose>0 0 0 0 0 0</pose>
+
+      <collision name="dog_collision">
+        <pose>0 0 0.17 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.56 0.20 0.34</size>
+          </box>
+        </geometry>
+      </collision>
+
+      <!-- Torso (~38.5 C = 311.65 K) -->
+      <visual name="torso_visual">
+        <pose>0 0 0.20 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.42 0.18 0.16</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.48 0.34 0.20 1</ambient>
+          <diffuse>0.60 0.42 0.25 1</diffuse>
+        </material>
+        <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+          <temperature>311.65</temperature>
+        </plugin>
+      </visual>
+
+      <!-- Head (~38.5 C = 311.65 K) -->
+      <visual name="head_visual">
+        <pose>0.23 0 0.28 0 0 0</pose>
+        <geometry>
+          <sphere>
+            <radius>0.075</radius>
+          </sphere>
+        </geometry>
+        <material>
+          <ambient>0.45 0.31 0.18 1</ambient>
+          <diffuse>0.56 0.39 0.22 1</diffuse>
+        </material>
+        <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+          <temperature>311.65</temperature>
+        </plugin>
+      </visual>
+
+      <!-- Snout -->
+      <visual name="snout_visual">
+        <pose>0.30 0 0.26 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.08 0.06 0.055</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.25 0.18 0.12 1</ambient>
+          <diffuse>0.32 0.22 0.15 1</diffuse>
+        </material>
+        <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal">
+          <temperature>311.65</temperature>
+        </plugin>
+      </visual>
+
+      <!-- 4 Legs -->
+      <visual name="leg_fl_visual">
+        <pose>0.14 0.06 0.07 0 0 0</pose>
+        <geometry><cylinder><radius>0.025</radius><length>0.14</length></cylinder></geometry>
+        <material><ambient>0.45 0.31 0.18 1</ambient><diffuse>0.56 0.39 0.22 1</diffuse></material>
+        <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal"><temperature>311.65</temperature></plugin>
+      </visual>
+      <visual name="leg_fr_visual">
+        <pose>0.14 -0.06 0.07 0 0 0</pose>
+        <geometry><cylinder><radius>0.025</radius><length>0.14</length></cylinder></geometry>
+        <material><ambient>0.45 0.31 0.18 1</ambient><diffuse>0.56 0.39 0.22 1</diffuse></material>
+        <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal"><temperature>311.65</temperature></plugin>
+      </visual>
+      <visual name="leg_rl_visual">
+        <pose>-0.14 0.06 0.07 0 0 0</pose>
+        <geometry><cylinder><radius>0.025</radius><length>0.14</length></cylinder></geometry>
+        <material><ambient>0.45 0.31 0.18 1</ambient><diffuse>0.56 0.39 0.22 1</diffuse></material>
+        <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal"><temperature>311.65</temperature></plugin>
+      </visual>
+      <visual name="leg_rr_visual">
+        <pose>-0.14 -0.06 0.07 0 0 0</pose>
+        <geometry><cylinder><radius>0.025</radius><length>0.14</length></cylinder></geometry>
+        <material><ambient>0.45 0.31 0.18 1</ambient><diffuse>0.56 0.39 0.22 1</diffuse></material>
+        <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal"><temperature>311.65</temperature></plugin>
+      </visual>
+
+      <!-- Tail -->
+      <visual name="tail_visual">
+        <pose>-0.25 0 0.26 0 -0.65 0</pose>
+        <geometry><cylinder><radius>0.018</radius><length>0.16</length></cylinder></geometry>
+        <material><ambient>0.45 0.31 0.18 1</ambient><diffuse>0.56 0.39 0.22 1</diffuse></material>
+        <plugin filename="gz-sim-thermal-system" name="gz::sim::systems::Thermal"><temperature>311.65</temperature></plugin>
+      </visual>
+    </link>
+  </model>
+</sdf>

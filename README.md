@@ -35,15 +35,15 @@
 
 Esta simulación reproduce de principio a fin la operación de una **brigada USAR de dos operadores** (Piloto FPV + Observador Térmico) desplegando un cuadricóptero compacto sobre una zona urbana afectada por un sismo:
 
-- **Escenario urbano post-terremoto realista**: Cuatro sectores de estructuras colapsadas con distintos patrones (*losa inclinada*, *vacío de supervivencia*, *pancake* y *muros colapsados*), helipuerto con conos perimetrales, **Puesto de Comando USAR**, cables aéreos caídos y **plumas de polvo y humo** que reducen la visibilidad RGB mientras la cámara térmica mantiene la detección.
+- **Escenario urbano post-terremoto realista**: Cuatro sectores de estructuras colapsadas con los 4 patrones oficiales (`R9`: *Inclinado*, *En V*, *Panqué* y *Voladizo*), helipuerto con conos perimetrales, **Puesto de Comando USAR**, cables aéreos caídos y **plumas de polvo y humo** que reducen la visibilidad RGB mientras la cámara térmica mantiene la detección.
 - **Dron cuadricóptero con carga útil biespectral**: Incorpora protectores de hélice octogonales, luces de navegación/baliza, **cámara FPV fija** para el piloto y un **gimbal motorizado** (`0°–80°`) con cámara térmica radiométrica de 16 bits (`L16`) y cámara RGB co-ubicada.
-- **Detección térmica asistida y filtro de distractores**: Segmenta firmas corporales humanas (`32.5–41.5 °C`) sobre 5 víctimas en postura tendida y sentada, descartando distractores realistas como un vehículo volcado con motor tibio (`~28 °C`) y un foco de incendio (`~75 °C`).
-- **Geolocalización 3D y doble confirmación angular**: Proyecta cada detección térmica desde píxeles de imagen al suelo 3D `(X, Y, Z)` y a coordenadas geográficas **WGS84** (referenciadas a Ciudad Universitaria, UNAM), rastrea el ángulo de observación `Δθ` y exige confirmar desde un segundo ángulo (`≥ 35°`), ya sea volando manualmente o activando la **órbita asistida 360°**.
+- **Detección térmica asistida y filtro de distractores (`R3`)**: Segmenta firmas corporales humanas (`32.5–41.5 °C`) sobre 5 víctimas en postura tendida y sentada, descartando distractores realistas como un vehículo volcado (`~28 °C`), un foco de incendio (`~75 °C`) y un **animal térmico** (`perro ~38.5 °C`, descartado por dimensiones físicas estimadas en 3D).
+- **Geolocalización 3D y doble confirmación angular estricta (`R5`, `C18`)**: Proyecta cada detección térmica desde píxeles de imagen al suelo 3D `(X, Y, Z)` y a coordenadas geográficas **WGS84** (referenciadas a Ciudad Universitaria, UNAM), rastrea el ángulo de observación `Δθ` y cambio de altura `ΔZ`, y exige confirmar desde una segunda vista (`Δθ ≥ 45°` o `ΔZ ≥ 5 m`) con validación obligatoria del observador (`[C]`).
 - **Estación Terrestre Dual (GCS HUD)**: Consola táctica en tiempo real de tres paneles (o dos ventanas independientes con `dual_windows:=true`):
-  1. **Piloto FPV**: Video en vivo, horizonte artificial, brújula, velocidad, altitud, alerta de altitud mínima, ángulo de gimbal, batería y calidad de enlace.
-  2. **Observador Térmico IA**: Mapa de calor con paletas intercambiables (`INFERNO`, `WHITE-HOT`, `TURBO`), recuadro PiP de cámara RGB, cajas por estado (`SOSPECHA` / `2do ANG OK` / `CONFIRMADA`) y tabla de candidatos.
-  3. **Minimapa Táctico USAR**: Sectores por patrón de colapso, Puesto de Comando, perímetro seguro, trayectoria, cono FOV, pines de víctimas y bitácora de misión.
-- **Failsafe autónomo y continuidad operativa**: Regreso Automático a Casa (**RTH**: ascenso seguro → retorno → descenso al helipuerto) ante pérdida de enlace, batería crítica (`< 15%`) o comando manual; simulación de **relevo de baterías en helipuerto** (`Bat #1, #2...`); perturbación de **ráfagas de viento**; respaldo continuo en **SD a bordo** y cola de envío offline hacia el Puesto de Comando.
+  1. **Piloto FPV**: Video en vivo, horizonte artificial, brújula, velocidad, altitud, alerta de altitud mínima, geocerca NOM-107, alertas escalonadas de batería (`30/20/15%`), kill switch (`K`) y estado de enlace (`PRIMARY`/`BACKUP`/`LOST`).
+  2. **Observador Térmico IA**: Mapa de calor con paletas intercambiables (`INFERNO`, `WHITE-HOT`, `TURBO`), indicación explícita `POSITIVO / NEGATIVO`, conteo de animales descartados (`R3`), recuadro PiP de cámara RGB, cajas por estado (`SOSPECHA` / `2do ANG OK` / `CONFIRMADA`) y tabla de candidatos.
+  3. **Minimapa Táctico USAR**: Sectores por patrón de colapso (`R9`), Puesto de Comando, perímetro seguro, trayectoria, cono FOV, pines de víctimas/peligros, panel de **energía terrestre (`GS-03`: autonomía `≥4 h` y pool de baterías)** y bitácora de misión.
+- **Failsafe autónomo y continuidad operativa**: Regreso Automático a Casa (**RTH**: ascenso seguro → retorno → descenso al helipuerto) ante pérdida total de enlace, batería baja (`≤ 20%`, descenso crítico `≤ 15%`), geocerca NOM-107 o comando manual; **conmutación redundante `PRIMARY → BACKUP` (`≤ 3 s`, `R25`)**; **kill switch (`K`)**; simulación de **relevo de baterías en helipuerto** (`Bat #1..#5`); perturbación de **ráfagas de viento**; respaldo continuo en **SD a bordo** y cola de envío offline con `ACK` hacia el Puesto de Comando (`cp_inbox.json`).
 
 ---
 
@@ -178,7 +178,7 @@ La simulación permite ajustar tanto parámetros en tiempo de ejecución (ROS 2)
 | `thermal_detector` | `min_human_temp_c` | `32.5` °C | Temperatura mínima para clasificar un contorno como firma corporal humana. |
 | `thermal_detector` | `max_human_temp_c` | `41.5` °C | Temperatura máxima humana; píxeles superiores se marcan como anomalías (`>42 °C`). |
 | `thermal_detector` | `min_area_px` / `max_area_px` | `60` / `45000` px | Filtro de tamaño de blob térmico para descartar ruido o superficies enormes. |
-| `thermal_detector` | `confirm_angle_deg` | `35.0` ° | Separación angular mínima `Δθ` requerida para habilitar la doble confirmación (`C18`). |
+| `thermal_detector` | `confirm_angle_deg` / `confirm_alt_delta_m` | `45.0` ° / `5.0` m | Separación angular `Δθ` o cambio de altura `ΔZ` requeridos para confirmar (`R5`/`C18`). |
 | `thermal_detector` | `assoc_radius_m` | `2.2` m | Radio de asociación espacial para agrupar detecciones en un mismo track (`V-XX`). |
 | `thermal_detector` | `ground_plane_z` | `0.25` m | Altura del plano de referencia usada en la proyección rayo-suelo 3D. |
 | `thermal_detector` | `mission_log_dir` | `~/usar_drone_ws/mission_logs` | Carpeta donde se guardan el respaldo SD, los hallazgos y `mission_report.json`. |
@@ -225,7 +225,8 @@ La simulación permite ajustar tanto parámetros en tiempo de ejecución (ROS 2)
 | `O` | Activar / cancelar **órbita asistida de doble confirmación (`C18`)** |
 | `C` | **Confirmar hallazgo** y guardar paquete geoetiquetado + imágenes |
 | `H` | Activar / cancelar **RTH autónomo (`C11`)** |
-| `L` | Simular pérdida / recuperación de enlace (`C24` → grabación SD y RTH) |
+| `L` | Ciclar enlace **`PRIMARY` → `BACKUP` (`R25`) → `LOST` (RTH + SD)** |
+| `K` | **Kill switch** de emergencia (corte de motores `/sar_drone/enable`) |
 | `B` | **Relevo de batería** al aterrizar en el helipuerto (`C13`) |
 | `G` | Disparar **ráfaga lateral de viento** de prueba (`C05`) |
 | `P` | Rotar paleta térmica del Observador (`INFERNO` / `WHITE-HOT` / `TURBO`) |
@@ -307,6 +308,26 @@ usar_drone_ws/
     └── worlds/
         └── earthquake_disaster.sdf # Mundo post-sismo con Puesto de Comando, cables y polvo/humo
 ```
+
+---
+
+## ✅ Suite automatizada EIP y Alcance del Gemelo Digital (Fase A / TRL 3)
+
+### Ejecución de verificación automatizada (`pytest`) y reporte V&V
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/usar_drone_ws/install/setup.bash
+pytest -v src/sar_drone_sim/test/test_usar_verification.py
+python3 src/sar_drone_sim/sar_drone_sim/generate_vv_report.py
+```
+
+Genera evidencia reproducible en `verification/verification_report.md` y `verification/verification_report.json`.
+
+### Qué cubre el Gemelo Digital vs. Qué queda fuera de alcance (Fase B/D)
+
+- **Dentro del alcance del Gemelo Digital (verificado en SiL / modelo):** Detección térmica offline (`R1`), discriminación humano vs. animal/fuego/auto (`R3`), geolocalización 3D/WGS84 `≤ 5 m` (`R4`/`MOP-10`), doble confirmación estricta `≥ 45°` o `ΔZ ≥ 5 m` (`R5`/`MOP-07`), registro completo con señal y respaldo SD (`R8`/`MOP-11`/`MOP-12`), los 4 patrones de colapso (`R9`), cola offline y `ACK` al Puesto de Comando `≤ 60 s` (`R20`/`MOP-13`), conmutación redundante `R25 ≤ 3 s`, alertas `30/20/15%`, `kill switch`, geocerca `NOM-107`, autonomía energética terrestre `≥ 4 h` (`GS-03`) y relación `T/W ≥ 2.0` (`EIP Etapa 1`).
+- **Fuera del alcance del Gemelo Digital:** `R6`/`R11` (detección bajo concreto, fuera de alcance del prototipo), pruebas físicas de hardware en Fase D (`R16` ruido dB(A), `R17` temperatura superficial, `R22` caída/vibración, `R23` cámara climática, `R32` downwash de polvo), pruebas ergonómicas de campo (`R12`, `R15`, `R19`, `R27`), y seguridad de producción / trámites (`R33`, `R34`, `R35`, `R36`).
 
 ---
 

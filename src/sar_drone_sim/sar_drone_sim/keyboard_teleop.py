@@ -30,7 +30,7 @@ BANNER = """
   Velocidad               :  1=Lento | 2=Normal | 3=Rapido (+ / -)
   Gimbal biespectral      :  U (subir vista) | J (bajar vista)
   Doble confirmacion      :  O (orbita 2do angulo)   | C (confirmar y guardar)
-  Seguridad / Contingencia:  H (RTH casa) | L (falla enlace) | B (relevo bat)
+  Seguridad / Contingencia:  H (RTH) | L (enlace PRI/BKP/LOST) | K (kill switch) | B (bat)
   Pruebas / Visualizacion :  G (rafaga viento)       | P (paleta termica)
   Salir                   :  X o Ctrl+C
 ================================================================================
@@ -106,6 +106,7 @@ class KeyboardTeleop(Node):
             f"\r[{self.status.get('mode', '?'):<13} | {mode_name} {v_xy:.1f}] "
             f"XYZ=({pos[0]:5.1f},{pos[1]:5.1f},{pos[2]:4.1f})m "
             f"Bat#{self.status.get('battery_num', 1)}:{self.status.get('battery_pct', 100.0):4.0f}% "
+            f"GCS:{self.status.get('gcs_battery_pct', 100.0):3.0f}% "
             f"Link:{self.status.get('link_state', 'PRIMARY'):<7} "
             f"Gmb:{g_deg:2.0f}d | "
             f"V[S:{self.counts.get('suspect', 0)} L:{self.counts.get('ready', 0)} C:{self.counts.get('confirmed', 0)}]   "
@@ -152,6 +153,8 @@ class KeyboardTeleop(Node):
                         self._send_mission_cmd('rth_toggle')
                     elif key.lower() == 'l':
                         self._send_mission_cmd('link_toggle')
+                    elif key.lower() == 'k':
+                        self._send_mission_cmd('kill_switch')
                     elif key.lower() == 'b':
                         self._send_mission_cmd('battery_swap')
                     elif key.lower() == 'g':

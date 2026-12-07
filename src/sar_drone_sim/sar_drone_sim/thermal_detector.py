@@ -19,6 +19,9 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 from sar_drone_sim.usar_common import (
     angular_span_deg,
+    check_double_confirmation,
+    classify_thermal_blob,
+    compute_pixels_on_target,
     enu_to_wgs84,
     quat_to_rot_matrix,
 )
@@ -29,8 +32,8 @@ class ThermalHumanDetector(Node):
 
     WINDOW_NAME = 'SAR Drone - Camara Termica AI | Camara RGB'
 
-    def __init__(self) -> None:
-        super().__init__('thermal_detector')
+    def __init__(self, **kwargs) -> None:
+        super().__init__('thermal_detector', **kwargs)
 
         self.declare_parameter('linear_resolution', 0.01)
         self.declare_parameter('min_human_temp_c', 32.5)
@@ -41,7 +44,8 @@ class ThermalHumanDetector(Node):
         self.declare_parameter(
             'mission_log_dir', os.path.expanduser('~/usar_drone_ws/mission_logs')
         )
-        self.declare_parameter('confirm_angle_deg', 35.0)
+        self.declare_parameter('confirm_angle_deg', 45.0)
+        self.declare_parameter('confirm_alt_delta_m', 5.0)
         self.declare_parameter('assoc_radius_m', 2.2)
         self.declare_parameter('ground_plane_z', 0.25)
 
@@ -55,6 +59,7 @@ class ThermalHumanDetector(Node):
         )
         self.mission_log_dir = str(self.get_parameter('mission_log_dir').value)
         self.confirm_angle_deg = float(self.get_parameter('confirm_angle_deg').value)
+        self.confirm_alt_delta_m = float(self.get_parameter('confirm_alt_delta_m').value)
         self.assoc_radius_m = float(self.get_parameter('assoc_radius_m').value)
         self.ground_plane_z = float(self.get_parameter('ground_plane_z').value)
 
@@ -84,12 +89,16 @@ class ThermalHumanDetector(Node):
         self.gimbal_pitch_rad = 0.48
         self.flight_mode = 'STANDBY'
         self.link_state = 'PRIMARY'
+        self.rssi_pct = 100.0
+        self._link_recovered_mono = time.monotonic()
         self.orbit_target_id: Optional[str] = None
 
-        # Persistent victim candidate tracks
+        # Persistent victim candidate tracks & CP inbox
         self.tracks: Dict[str, Dict] = {}
         self.next_track_num = 1
         self.anomalies_world: List[Dict] = []
+        self.animals_world: List[Dict] = []
+        self.cp_inbox: List[Dict] = []
         self.last_event = 'Escaneo termico iniciado.'
 
         # SD & report state
@@ -147,10 +156,14 @@ class ThermalHumanDetector(Node):
     def _status_cb(self, msg: String) -> None:
         try:
             data = json.loads(msg.data)
+            prev_link = self.link_state
             self.gimbal_pitch_rad = float(data.get('gimbal_pitch_rad', self.gimbal_pitch_rad))
             self.flight_mode = str(data.get('mode', self.flight_mode))
             self.link_state = str(data.get('link_state', self.link_state))
+            self.rssi_pct = float(data.get('rssi_pct', self.rssi_pct))
             self.orbit_target_id = data.get('orbit_target_id')
+            if prev_link == 'LOST' and self.link_state != 'LOST':
+                self._link_recovered_mono = time.monotonic()
             self._sync_pending_findings()
         except Exception:
             pass
@@ -176,8 +189,10 @@ class ThermalHumanDetector(Node):
             return raw_img.astype(np.float32) * (100.0 / 255.0)
         return raw_img.astype(np.float32)
 
-    def _project_pixel_to_ground(self, u: float, v: float) -> Optional[Tuple[float, float, float]]:
-        """Project thermal pixel (u, v) onto ground_plane_z using drone odom + gimbal pitch."""
+    def _project_pixel_to_ground_with_dist(
+        self, u: float, v: float
+    ) -> Optional[Tuple[float, float, float, float]]:
+        """Project thermal pixel (u, v) onto ground_plane_z and return (x, y, z, dist_m)."""
         if self.drone_pos[2] < 0.65:
             return None
         ray_cam = np.array(
@@ -204,11 +219,18 @@ class ThermalHumanDetector(Node):
         if t < 0.6 or t > 45.0:
             return None
         hit = cam_origin + t * ray_world
-        return float(hit[0]), float(hit[1]), float(hit[2])
+        return float(hit[0]), float(hit[1]), float(hit[2]), float(t)
+
+    def _project_pixel_to_ground(self, u: float, v: float) -> Optional[Tuple[float, float, float]]:
+        """Project thermal pixel (u, v) onto ground_plane_z using drone odom + gimbal pitch."""
+        res = self._project_pixel_to_ground_with_dist(u, v)
+        if res is None:
+            return None
+        return res[0], res[1], res[2]
 
     def _find_human_detections(
         self, temp_c: np.ndarray
-    ) -> Tuple[List[Dict], List[Tuple[int, int, int, int]]]:
+    ) -> Tuple[List[Dict], List[Tuple[int, int, int, int]], List[Dict]]:
         human_mask = np.where(
             (temp_c >= self.min_human_temp_c) & (temp_c <= self.max_human_temp_c),
             255,
@@ -222,6 +244,8 @@ class ThermalHumanDetector(Node):
         )
 
         detections: List[Dict] = []
+        animals: List[Dict] = []
+        animals_w: List[Dict] = []
         det_id = 0
         for cnt in contours:
             area = float(cv2.contourArea(cnt))
@@ -242,13 +266,58 @@ class ThermalHumanDetector(Node):
             max_t = float(np.max(roi_temps))
             mean_t = float(np.mean(roi_temps))
 
+            u_c = x + w * 0.5
+            v_c = y + h * 0.5
+            world_hit = self._project_pixel_to_ground_with_dist(u_c, v_c)
+
+            if world_hit is not None:
+                dist_m = world_hit[3]
+                px_w_m = dist_m / self.cam_fx
+                px_h_m = dist_m / self.cam_fy
+                bw_m = w * px_w_m
+                bh_m = h * px_h_m
+                est_length_m = max(bw_m, bh_m)
+                est_width_m = min(bw_m, bh_m)
+                est_area_m2 = area * px_w_m * px_h_m
+            else:
+                dist_m = 0.0
+                est_length_m = 0.0
+                est_width_m = 0.0
+                est_area_m2 = 0.0
+
+            cls_label, cls_reason = classify_thermal_blob(
+                max_t,
+                est_length_m,
+                est_width_m,
+                est_area_m2,
+                self.min_human_temp_c,
+                self.max_human_temp_c,
+            )
+
+            if cls_label == 'ANIMAL':
+                an_dict: Dict = {
+                    'bbox': [int(x), int(y), int(w), int(h)],
+                    'area_px': round(area, 1),
+                    'max_temp_c': round(max_t, 2),
+                    'est_length_m': round(est_length_m, 2),
+                    'est_area_m2': round(est_area_m2, 3),
+                    'classification': 'NEGATIVO_ANIMAL',
+                    'reason': cls_reason,
+                }
+                if world_hit is not None:
+                    an_dict['world_xyz'] = [round(world_hit[0], 2), round(world_hit[1], 2), round(world_hit[2], 2)]
+                    animals_w.append({'x': round(world_hit[0], 2), 'y': round(world_hit[1], 2)})
+                animals.append(an_dict)
+                continue
+
+            if cls_label != 'HUMAN':
+                continue
+
             temp_score = max(0.0, 1.0 - abs(max_t - 36.5) / 5.0)
             size_score = min(1.0, area / 400.0)
             confidence = round(min(0.99, 0.55 * temp_score + 0.45 * size_score), 2)
-
-            u_c = x + w * 0.5
-            v_c = y + h * 0.5
-            world_hit = self._project_pixel_to_ground(u_c, v_c)
+            eff_dist = dist_m if dist_m > 0.0 else max(float(self.drone_pos[2]), 1.0)
+            sim_px, zt6_px = compute_pixels_on_target(0.5, eff_dist, self.cam_fx)
 
             det_id += 1
             det_dict: Dict = {
@@ -258,10 +327,18 @@ class ThermalHumanDetector(Node):
                 'max_temp_c': round(max_t, 2),
                 'mean_temp_c': round(mean_t, 2),
                 'confidence': confidence,
+                'classification': 'POSITIVO',
+                'dist_m': round(eff_dist, 2),
+                'est_length_m': round(est_length_m, 2),
+                'est_area_m2': round(est_area_m2, 3),
+                'px_on_target_sim': sim_px,
+                'px_on_target_zt6': zt6_px,
             }
             if world_hit is not None:
                 det_dict['world_xyz'] = [round(world_hit[0], 2), round(world_hit[1], 2), round(world_hit[2], 2)]
             detections.append(det_dict)
+
+        self.animals_world = animals_w[:6]
 
         # Non-human high-temperature anomalies (e.g. fires/hot electrical equipment)
         hot_mask = np.where(temp_c > self.max_human_temp_c, 255, 0).astype(np.uint8)
@@ -281,7 +358,7 @@ class ThermalHumanDetector(Node):
         if anomalies_w:
             self.anomalies_world = anomalies_w[:6]
 
-        return detections, anomalies
+        return detections, anomalies, animals
 
     def _update_tracks(self, detections: List[Dict]) -> None:
         now_s = time.monotonic()
@@ -304,6 +381,7 @@ class ThermalHumanDetector(Node):
                 self.next_track_num += 1
                 lat, lon, alt = enu_to_wgs84(wx, wy, wz)
                 az = math.degrees(math.atan2(self.drone_pos[1] - wy, self.drone_pos[0] - wx)) % 360.0
+                alt_cur = round(float(self.drone_pos[2]), 2)
                 self.tracks[tid] = {
                     'id': tid,
                     'x': wx,
@@ -314,12 +392,27 @@ class ThermalHumanDetector(Node):
                     'alt_wgs84': round(alt, 1),
                     'max_temp_c': det['max_temp_c'],
                     'confidence': det['confidence'],
+                    'classification': 'POSITIVO',
                     'observations': 1,
                     'angles_deg': [round(az, 1)],
                     'angle_span_deg': 0.0,
+                    'altitudes_m': [alt_cur],
+                    'alt_span_m': 0.0,
+                    'rssi_pct': round(self.rssi_pct, 1),
+                    'link_state': self.link_state,
+                    'px_on_target_sim': det.get('px_on_target_sim', 0.0),
+                    'px_on_target_zt6': det.get('px_on_target_zt6', 0.0),
                     'status': 'SUSPECT',
+                    'first_seen_at': datetime.now().isoformat(timespec='seconds'),
+                    'first_seen_mono': now_s,
                     'confirmed_at': None,
+                    'confirmed_mono': None,
+                    'inspection_time_s': None,
+                    'confirmations_count': 0,
                     'sent_to_cp': False,
+                    'cp_ack': False,
+                    'cp_sent_at': None,
+                    'cp_delivery_s': None,
                     'finding_dir': None,
                     'last_seen_s': now_s,
                 }
@@ -337,6 +430,15 @@ class ThermalHumanDetector(Node):
                 tr['confidence'] = max(tr['confidence'], det['confidence'])
                 tr['observations'] += 1
                 tr['last_seen_s'] = now_s
+                tr['rssi_pct'] = round(self.rssi_pct, 1)
+                tr['link_state'] = self.link_state
+                tr['px_on_target_sim'] = max(tr['px_on_target_sim'], det.get('px_on_target_sim', 0.0))
+                tr['px_on_target_zt6'] = max(tr['px_on_target_zt6'], det.get('px_on_target_zt6', 0.0))
+
+                alt_cur = round(float(self.drone_pos[2]), 2)
+                tr['altitudes_m'].append(alt_cur)
+                alt_span = round(max(tr['altitudes_m']) - min(tr['altitudes_m']), 2)
+                tr['alt_span_m'] = alt_span
 
                 az = math.degrees(
                     math.atan2(self.drone_pos[1] - tr['y'], self.drone_pos[0] - tr['x'])
@@ -348,30 +450,67 @@ class ThermalHumanDetector(Node):
                 span = angular_span_deg(tr['angles_deg'])
                 tr['angle_span_deg'] = round(span, 1)
 
-                if tr['status'] == 'SUSPECT' and span >= self.confirm_angle_deg and tr['observations'] >= 3:
+                two_views_ok = check_double_confirmation(
+                    span, alt_span, self.confirm_angle_deg, self.confirm_alt_delta_m
+                )
+                if tr['status'] == 'SUSPECT' and two_views_ok and tr['observations'] >= 3:
                     tr['status'] = 'READY_CONFIRM'
-                    self.last_event = f'{best_id} listo para confirmar (dA={span:.0f} deg)'
+                    self.last_event = f'{best_id} listo para confirmar (dA={span:.0f} deg, dZ={alt_span:.1f}m)'
                 elif (
-                    tr['status'] != 'CONFIRMED'
+                    tr['status'] == 'READY_CONFIRM'
                     and self.flight_mode == 'ORBIT_CONFIRM'
                     and (self.orbit_target_id in (None, best_id))
-                    and span >= 70.0
-                    and tr['observations'] >= 6
                 ):
-                    self._confirm_track(best_id, auto_orbit=True)
+                    self.last_event = f'{best_id} 2da vista OK (dA={span:.0f} deg): presione [C] para confirmar'
 
             det['track_id'] = best_id
             det['track_status'] = self.tracks[best_id]['status']
             det['angle_span_deg'] = self.tracks[best_id]['angle_span_deg']
 
-    def _confirm_track(self, tid: str, auto_orbit: bool = False) -> None:
+    def _deliver_to_command_post(self, tr: Dict, latency_ref_mono: float) -> None:
+        now_m = time.monotonic()
+        tr['sent_to_cp'] = True
+        tr['cp_ack'] = True
+        tr['cp_sent_at'] = datetime.now().isoformat(timespec='seconds')
+        tr['cp_delivery_s'] = round(max(0.0, now_m - latency_ref_mono), 3)
+
+        packet = {
+            'id': tr['id'],
+            'classification': tr['classification'],
+            'confirmed_at': tr['confirmed_at'],
+            'cp_sent_at': tr['cp_sent_at'],
+            'cp_delivery_s': tr['cp_delivery_s'],
+            'cp_ack': True,
+            'local_xyz_m': [round(tr['x'], 2), round(tr['y'], 2), round(tr['z'], 2)],
+            'wgs84': {'lat': tr['lat'], 'lon': tr['lon'], 'alt_m': tr['alt_wgs84']},
+            'confidence': tr['confidence'],
+            'angle_span_deg': tr['angle_span_deg'],
+            'rssi_pct': tr['rssi_pct'],
+            'link_state': tr['link_state'],
+        }
+        self.cp_inbox = [p for p in self.cp_inbox if p['id'] != tr['id']]
+        self.cp_inbox.append(packet)
+        inbox_path = os.path.join(self.session_dir, 'cp_inbox.json')
+        with open(inbox_path, 'w', encoding='utf-8') as f:
+            json.dump({'received_count': len(self.cp_inbox), 'packets': self.cp_inbox}, f, indent=2)
+
+    def _confirm_track(self, tid: str) -> None:
         tr = self.tracks[tid]
         if tr['status'] == 'CONFIRMED':
             return
-        prev_status = tr['status']
+        if tr['status'] != 'READY_CONFIRM':
+            self.last_event = (
+                f"{tid} requiere 2da vista (dA={tr['angle_span_deg']:.0f}/{self.confirm_angle_deg:.0f} deg, "
+                f"dZ={tr['alt_span_m']:.1f}/{self.confirm_alt_delta_m:.1f} m)"
+            )
+            return
+
+        now_m = time.monotonic()
         tr['status'] = 'CONFIRMED'
+        tr['confirmations_count'] = 2
         tr['confirmed_at'] = datetime.now().isoformat(timespec='seconds')
-        tr['sent_to_cp'] = self.link_state != 'LOST'
+        tr['confirmed_mono'] = now_m
+        tr['inspection_time_s'] = round(max(0.0, now_m - tr['first_seen_mono']), 2)
 
         # Persist finding artifacts locally (C09, C23)
         fdir = os.path.join(self.findings_dir, tid)
@@ -383,28 +522,43 @@ class ThermalHumanDetector(Node):
         if self.latest_rgb is not None:
             cv2.imwrite(os.path.join(fdir, 'rgb_snapshot.png'), self.latest_rgb)
 
+        if self.link_state != 'LOST':
+            self._deliver_to_command_post(tr, now_m)
+        else:
+            tr['sent_to_cp'] = False
+            tr['cp_ack'] = False
+            tr['cp_sent_at'] = None
+            tr['cp_delivery_s'] = None
+
         self._write_finding_json(tr)
         self._write_mission_report()
 
-        mode_txt = 'auto-orbita' if auto_orbit else (
-            '2do angulo' if prev_status == 'READY_CONFIRM' else 'manual-1er-angulo'
-        )
-        cp_txt = 'ENVIADO a PC' if tr['sent_to_cp'] else 'PENDIENTE (sin enlace)'
-        self.last_event = f'{tid} CONFIRMADA ({mode_txt}) - {cp_txt}'
-        self.get_logger().info(f'Hallazgo {tid} confirmado [{mode_txt}] guardado en {fdir}')
+        cp_txt = 'ENVIADO a PC (ACK)' if tr['sent_to_cp'] else 'PENDIENTE (sin enlace)'
+        self.last_event = f'{tid} CONFIRMADA (2 vistas, observador) - {cp_txt}'
+        self.get_logger().info(f'Hallazgo {tid} confirmado [2 vistas] guardado en {fdir}')
 
     def _handle_confirm_command(self) -> None:
-        unconfirmed = [t for t in self.tracks.values() if t['status'] != 'CONFIRMED']
-        if not unconfirmed:
-            self.last_event = 'Sin victimas pendientes para confirmar.'
+        ready = [t for t in self.tracks.values() if t['status'] == 'READY_CONFIRM']
+        if not ready:
+            suspects = [t for t in self.tracks.values() if t['status'] == 'SUSPECT']
+            if suspects:
+                nearest = min(
+                    suspects,
+                    key=lambda t: math.hypot(t['x'] - self.drone_pos[0], t['y'] - self.drone_pos[1]),
+                )
+                self.last_event = (
+                    f"Confirmacion rechazada: {nearest['id']} requiere 2da vista "
+                    f"(dA={nearest['angle_span_deg']:.0f}/{self.confirm_angle_deg:.0f} deg, "
+                    f"dZ={nearest['alt_span_m']:.1f}/{self.confirm_alt_delta_m:.1f} m)"
+                )
+            else:
+                self.last_event = 'Sin victimas listas para confirmar.'
             return
-        ready = [t for t in unconfirmed if t['status'] == 'READY_CONFIRM']
-        pool = ready if ready else unconfirmed
         target = min(
-            pool,
+            ready,
             key=lambda t: math.hypot(t['x'] - self.drone_pos[0], t['y'] - self.drone_pos[1]),
         )
-        self._confirm_track(target['id'], auto_orbit=False)
+        self._confirm_track(target['id'])
 
     def _write_finding_json(self, tr: Dict) -> None:
         fdir = tr.get('finding_dir')
@@ -413,15 +567,27 @@ class ThermalHumanDetector(Node):
         record = {
             'id': tr['id'],
             'status': tr['status'],
+            'classification': tr['classification'],
+            'first_seen_at': tr['first_seen_at'],
             'confirmed_at': tr['confirmed_at'],
+            'inspection_time_s': tr['inspection_time_s'],
             'local_xyz_m': [round(tr['x'], 2), round(tr['y'], 2), round(tr['z'], 2)],
             'wgs84': {'lat': tr['lat'], 'lon': tr['lon'], 'alt_m': tr['alt_wgs84']},
             'drone_altitude_m': round(float(self.drone_pos[2]), 2),
+            'alt_span_m': tr['alt_span_m'],
+            'angle_span_deg': tr['angle_span_deg'],
+            'confirmations_count': tr['confirmations_count'],
+            'rssi_pct': tr['rssi_pct'],
+            'link_state': tr['link_state'],
+            'px_on_target_sim': tr['px_on_target_sim'],
+            'px_on_target_zt6': tr['px_on_target_zt6'],
             'max_temp_c': tr['max_temp_c'],
             'confidence': tr['confidence'],
-            'angle_span_deg': tr['angle_span_deg'],
             'observations': tr['observations'],
             'sent_to_cp': tr['sent_to_cp'],
+            'cp_ack': tr['cp_ack'],
+            'cp_sent_at': tr['cp_sent_at'],
+            'cp_delivery_s': tr['cp_delivery_s'],
         }
         with open(os.path.join(fdir, 'finding.json'), 'w', encoding='utf-8') as f:
             json.dump(record, f, indent=2)
@@ -436,13 +602,22 @@ class ThermalHumanDetector(Node):
             'findings': [
                 {
                     'id': t['id'],
+                    'classification': t['classification'],
                     'local_xy': [round(t['x'], 2), round(t['y'], 2)],
                     'lat': t['lat'],
                     'lon': t['lon'],
                     'max_temp_c': t['max_temp_c'],
                     'angle_span_deg': t['angle_span_deg'],
+                    'alt_span_m': t['alt_span_m'],
+                    'confirmations_count': t['confirmations_count'],
+                    'inspection_time_s': t['inspection_time_s'],
+                    'rssi_pct': t['rssi_pct'],
+                    'link_state': t['link_state'],
+                    'px_on_target_zt6': t['px_on_target_zt6'],
                     'confirmed_at': t['confirmed_at'],
                     'sent_to_cp': t['sent_to_cp'],
+                    'cp_ack': t['cp_ack'],
+                    'cp_delivery_s': t['cp_delivery_s'],
                 }
                 for t in confirmed
             ],
@@ -456,10 +631,11 @@ class ThermalHumanDetector(Node):
         changed = False
         for tr in self.tracks.values():
             if tr['status'] == 'CONFIRMED' and not tr['sent_to_cp']:
-                tr['sent_to_cp'] = True
+                ref_mono = max(self._link_recovered_mono, tr.get('confirmed_mono') or self._link_recovered_mono)
+                self._deliver_to_command_post(tr, ref_mono)
                 self._write_finding_json(tr)
                 changed = True
-                self.last_event = f"{tr['id']} sincronizado con Puesto de Comando"
+                self.last_event = f"{tr['id']} sincronizado con Puesto de Comando ({tr['cp_delivery_s']}s)"
         if changed:
             self._write_mission_report()
 
@@ -483,7 +659,7 @@ class ThermalHumanDetector(Node):
         with open(meta_path, 'w', encoding='utf-8') as f:
             json.dump(meta, f)
         self._sd_ring.append(stem)
-        if len(self._sd_ring) > 60:
+        if len(self._sd_ring) > 2000:
             old = self._sd_ring.pop(0)
             for ext in ('.png', '.json'):
                 p = os.path.join(self.sd_dir, old + ext)
@@ -495,6 +671,7 @@ class ThermalHumanDetector(Node):
         temp_c: np.ndarray,
         detections: List[Dict],
         anomalies: List[Tuple[int, int, int, int]],
+        animals: Optional[List[Dict]] = None,
     ) -> np.ndarray:
         norm = np.clip((temp_c - 15.0) / (45.0 - 15.0), 0.0, 1.0)
         gray = (norm * 255.0).astype(np.uint8)
@@ -513,8 +690,18 @@ class ThermalHumanDetector(Node):
             p2 = ((ax + aw) * scale, (ay + ah) * scale)
             cv2.rectangle(hud, p1, p2, (0, 220, 255), 2)
             cv2.putText(
-                hud, 'ANOMALIA >42C', (p1[0], max(18, p1[1] - 6)),
+                hud, 'ANOMALIA >42C', (p1[0], max(48, p1[1] - 6)),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 220, 255), 1, cv2.LINE_AA,
+            )
+
+        for an in (animals or []):
+            ax, ay, aw, ah = an['bbox']
+            p1 = (ax * scale, ay * scale)
+            p2 = ((ax + aw) * scale, (ay + ah) * scale)
+            cv2.rectangle(hud, p1, p2, (220, 100, 255), 2)
+            cv2.putText(
+                hud, f"NO-HUMANO/ANIMAL {an['max_temp_c']:.1f}C (R3)", (p1[0], max(48, p1[1] - 6)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.40, (220, 100, 255), 1, cv2.LINE_AA,
             )
 
         status_colors = {
@@ -532,7 +719,7 @@ class ThermalHumanDetector(Node):
             d_ang = det.get('angle_span_deg', 0.0)
             cv2.rectangle(hud, p1, p2, col, 2)
             label = f"{tid} | {det['max_temp_c']:.1f}C ({int(det['confidence']*100)}%) dA:{d_ang:.0f}"
-            text_y = max(22, p1[1] - 8)
+            text_y = max(48, p1[1] - 8)
             cv2.rectangle(
                 hud,
                 (p1[0], text_y - 16),
@@ -585,9 +772,9 @@ class ThermalHumanDetector(Node):
             return
 
         temp_c = self._image_to_celsius(raw_img)
-        detections, anomalies = self._find_human_detections(temp_c)
+        detections, anomalies, animals = self._find_human_detections(temp_c)
         self._update_tracks(detections)
-        hud = self._render_thermal_hud(temp_c, detections, anomalies)
+        hud = self._render_thermal_hud(temp_c, detections, anomalies, animals)
         self.latest_hud = hud
 
         self._maybe_save_sd(hud, detections)
@@ -599,6 +786,8 @@ class ThermalHumanDetector(Node):
         payload = {
             'count': len(detections),
             'detections': detections,
+            'animals': animals,
+            'animals_count': len(animals),
             'anomalies_count': len(anomalies),
         }
         self.detections_pub.publish(String(data=json.dumps(payload)))
@@ -654,6 +843,7 @@ class ThermalHumanDetector(Node):
                 for t in tracks_list
             ],
             'anomalies_world': self.anomalies_world,
+            'animals_world': self.animals_world,
             'sd_frames_saved': self.sd_frames_saved,
             'last_event': self.last_event,
             'counts': counts,

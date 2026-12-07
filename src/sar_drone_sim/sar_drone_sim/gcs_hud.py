@@ -61,10 +61,21 @@ class GroundControlHUD(Node):
             'rth_reason': '',
             'battery_pct': 100.0,
             'battery_num': 1,
+            'battery_alert': 'OK',
             'mission_elapsed_s': 0.0,
             'swapping_battery': False,
+            'kill_switch_active': False,
+            'geofence_warning': False,
+            'geofence_reason': '',
             'link_state': 'PRIMARY',
+            'link_switchover_ms': 0.0,
             'rssi_pct': 100.0,
+            'gcs_battery_pct': 100.0,
+            'gcs_station_wh': 1024.0,
+            'gcs_autonomy_h': 19.32,
+            'batteries_ready': 4,
+            'batteries_charging': 0,
+            'battery_pool_total': 5,
             'distance_home_m': 0.0,
             'altitude_m': 0.14,
             'speed_mps': 0.0,
@@ -77,6 +88,8 @@ class GroundControlHUD(Node):
             'rpy': [0.0, 0.0, 0.0],
         }
         self.detections: List[Dict] = []
+        self.animals: List[Dict] = []
+        self.animals_count = 0
         self.anomalies_count = 0
         self.findings: Dict = {
             'session_dir': '',
@@ -146,6 +159,8 @@ class GroundControlHUD(Node):
         try:
             data = json.loads(msg.data)
             self.detections = list(data.get('detections', []))
+            self.animals = list(data.get('animals', []))
+            self.animals_count = int(data.get('animals_count', len(self.animals)))
             self.anomalies_count = int(data.get('anomalies_count', 0))
         except Exception:
             pass
@@ -236,6 +251,20 @@ class GroundControlHUD(Node):
 
         # Warning banners
         y_warn = 78
+        if self.status.get('kill_switch_active') or mode == 'KILL_SWITCH':
+            cv2.rectangle(panel, (75, y_warn), (w - 75, y_warn + 28), (20, 20, 210), -1)
+            cv2.putText(
+                panel, 'KILL SWITCH ACTIVO - MOTORES CORTADOS [K]', (88, y_warn + 19),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 2, cv2.LINE_AA,
+            )
+            y_warn += 32
+        if self.status.get('geofence_warning'):
+            cv2.rectangle(panel, (90, y_warn), (w - 90, y_warn + 26), (25, 45, 210), -1)
+            cv2.putText(
+                panel, f"GEOCERCA NOM-107 ({self.status.get('geofence_reason', '')})", (105, y_warn + 18),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA,
+            )
+            y_warn += 30
         if self.status.get('low_alt_warning'):
             cv2.rectangle(panel, (95, y_warn), (w - 95, y_warn + 26), (25, 30, 190), -1)
             cv2.putText(
@@ -248,6 +277,23 @@ class GroundControlHUD(Node):
             cv2.putText(
                 panel, 'RAFAGA DE VIENTO DETECTADA', (148, y_warn + 17),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1, cv2.LINE_AA,
+            )
+            y_warn += 28
+        if link_state == 'BACKUP':
+            sw_ms = float(self.status.get('link_switchover_ms', 0.0))
+            cv2.rectangle(panel, (85, y_warn), (w - 85, y_warn + 24), (20, 130, 200), -1)
+            cv2.putText(
+                panel, f'ENLACE BACKUP ACTIVO (R25: {sw_ms:.0f} ms)', (102, y_warn + 17),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA,
+            )
+            y_warn += 28
+        bat_alert = str(self.status.get('battery_alert', 'OK'))
+        if bat_alert in ('WARN_30', 'RTH_20', 'CRITICAL_15'):
+            b_col = (20, 20, 200) if bat_alert == 'CRITICAL_15' else (20, 110, 210)
+            cv2.rectangle(panel, (110, y_warn), (w - 110, y_warn + 24), b_col, -1)
+            cv2.putText(
+                panel, f'ALERTA BATERIA: {bat_alert} ({float(self.status.get("battery_pct", 0.0)):.0f}%)', (130, y_warn + 17),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA,
             )
             y_warn += 28
         if link_state == 'LOST':
@@ -320,6 +366,17 @@ class GroundControlHUD(Node):
                 cv2.rectangle(th_view, (p1[0], ty - 14), (min(w - 4, p1[0] + len(lbl) * 7 + 6), ty + 3), (15, 20, 20), -1)
                 cv2.putText(th_view, lbl, (p1[0] + 3, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.39, col, 1, cv2.LINE_AA)
 
+            for an in self.animals:
+                ax, ay, aw, ah = an['bbox']
+                p1 = (int(ax * sx), int(ay * sy))
+                p2 = (int((ax + aw) * sx), int((ay + ah) * sy))
+                col_a = (220, 100, 255)
+                cv2.rectangle(th_view, p1, p2, col_a, 2)
+                lbl_a = f"ANIMAL/NO-HUMANO (R3) {an['max_temp_c']:.1f}C"
+                ty = max(18, p1[1] - 6)
+                cv2.rectangle(th_view, (p1[0], ty - 14), (min(w - 4, p1[0] + len(lbl_a) * 7 + 6), ty + 3), (25, 15, 30), -1)
+                cv2.putText(th_view, lbl_a, (p1[0] + 3, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.37, col_a, 1, cv2.LINE_AA)
+
             # Center spot temperature
             ctemp = float(temp_c[temp_c.shape[0] // 2, temp_c.shape[1] // 2])
             cv2.drawMarker(th_view, (w // 2, th_h // 2), (255, 255, 255), cv2.MARKER_CROSS, 16, 1)
@@ -366,11 +423,12 @@ class GroundControlHUD(Node):
         fy = th_y0 + th_h + 14
         tracks = list(self.findings.get('tracks', []))
         cnt = len(self.detections)
-        banner_c = (40, 190, 60) if cnt > 0 else (180, 190, 200)
+        det_lbl = 'POSITIVO' if cnt > 0 else 'NEGATIVO'
+        banner_c = (60, 255, 90) if cnt > 0 else (180, 190, 200)
         cv2.putText(
             panel,
-            f'EN VISTA: {cnt} persona(s)  |  Anomalias >42C: {self.anomalies_count}',
-            (14, fy + 10), cv2.FONT_HERSHEY_SIMPLEX, 0.48, banner_c, 1, cv2.LINE_AA,
+            f'DETECCION: {det_lbl} ({cnt}) | Animales(R3): {self.animals_count} | >42C: {self.anomalies_count}',
+            (14, fy + 10), cv2.FONT_HERSHEY_SIMPLEX, 0.42, banner_c, 1, cv2.LINE_AA,
         )
 
         # List up to 5 tracked targets with angular confirmation progress
@@ -456,7 +514,14 @@ class GroundControlHUD(Node):
         # Hazards
         for hz in HAZARDS:
             px, py = self._world_to_map(hz['pos'][0], hz['pos'][1], w, map_h)
-            col = (30, 100, 255) if hz['type'] == 'fire' else ((0, 210, 230) if hz['type'] == 'cable' else (150, 160, 170))
+            if hz['type'] == 'fire':
+                col = (30, 100, 255)
+            elif hz['type'] == 'cable':
+                col = (0, 210, 230)
+            elif hz['type'] == 'animal':
+                col = (220, 100, 255)
+            else:
+                col = (150, 160, 170)
             cv2.drawMarker(map_img, (px, py), col, cv2.MARKER_TILTED_CROSS, 9, 2)
             lbl_x = px - 58 if hz['type'] == 'fire' else px + 6
             lbl_y = py + 14 if hz['type'] == 'fire' else py + 4
@@ -513,15 +578,15 @@ class GroundControlHUD(Node):
             panel,
             f"CONFIRMADAS: {counts.get('confirmed', 0)}  |  LISTAS: {counts.get('ready', 0)}  "
             f"|  SOSPECHAS: {counts.get('suspect', 0)}  |  SD: {self.findings.get('sd_frames_saved', 0)} frames",
-            (12, by), cv2.FONT_HERSHEY_SIMPLEX, 0.41, (140, 255, 160), 1, cv2.LINE_AA,
+            (12, by), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (140, 255, 160), 1, cv2.LINE_AA,
         )
-        by += 22
+        by += 20
         last_ev = str(self.findings.get('last_event', ''))[:58]
         cv2.putText(
             panel, f'EVENTO: {last_ev}', (12, by),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.40, (255, 230, 120), 1, cv2.LINE_AA,
+            cv2.FONT_HERSHEY_SIMPLEX, 0.39, (255, 230, 120), 1, cv2.LINE_AA,
         )
-        by += 22
+        by += 20
         confirmed_list = [t for t in self.findings.get('tracks', []) if t.get('status') == 'CONFIRMED']
         if confirmed_list:
             lt = confirmed_list[-1]
@@ -531,21 +596,33 @@ class GroundControlHUD(Node):
             )
         else:
             geo_txt = f"COLA PC: {counts.get('pending_cp', 0)} | Carpeta: mission_logs/"
-        cv2.putText(panel, geo_txt[:60], (12, by), cv2.FONT_HERSHEY_SIMPLEX, 0.39, (200, 215, 230), 1, cv2.LINE_AA)
+        cv2.putText(panel, geo_txt[:60], (12, by), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (200, 215, 230), 1, cv2.LINE_AA)
 
-        by += 22
-        cv2.line(panel, (12, by - 6), (w - 12, by - 6), (55, 65, 75), 1)
+        by += 20
+        gcs_pct = float(self.status.get('gcs_battery_pct', 100.0))
+        gcs_h = float(self.status.get('gcs_autonomy_h', 19.3))
+        bat_r = int(self.status.get('batteries_ready', 4))
+        bat_c = int(self.status.get('batteries_charging', 0))
+        bat_tot = int(self.status.get('battery_pool_total', 5))
+        cv2.putText(
+            panel,
+            f'GCS: {gcs_pct:.0f}% ({gcs_h:.1f}h) | BAT POOL: {bat_r}/{bat_tot} listas ({bat_c} carg.)',
+            (12, by), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (130, 220, 255), 1, cv2.LINE_AA,
+        )
+
+        by += 18
+        cv2.line(panel, (12, by - 4), (w - 12, by - 4), (55, 65, 75), 1)
         cv2.putText(
             panel, 'CONTROLES: [T] Despegar  [WASD/RF/QE] Volar  [Espacio] Hover',
-            (12, by + 12), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (175, 188, 200), 1, cv2.LINE_AA,
+            (12, by + 12), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (175, 188, 200), 1, cv2.LINE_AA,
         )
         cv2.putText(
             panel, '  [U/J] Gimbal  [O] Orbita 2do-Ang  [C] Confirmar  [P] Paleta',
-            (12, by + 32), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (175, 188, 200), 1, cv2.LINE_AA,
+            (12, by + 30), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (175, 188, 200), 1, cv2.LINE_AA,
         )
         cv2.putText(
-            panel, '  [H] RTH Auto  [L] Falla Enlace  [B] Relevo Bat  [G] Rafaga',
-            (12, by + 52), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (175, 188, 200), 1, cv2.LINE_AA,
+            panel, '  [H] RTH  [L] Enlace PRI/BKP/LOST  [K] Kill  [B] Bat  [G] Rafaga',
+            (12, by + 48), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (175, 188, 200), 1, cv2.LINE_AA,
         )
         return panel
 

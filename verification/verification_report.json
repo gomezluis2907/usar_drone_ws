@@ -1,0 +1,149 @@
+{
+  "generated_at": "2026-12-06T15:46:07",
+  "overall_status": "PASS",
+  "summary": {
+    "total": 8,
+    "passed": 8,
+    "failed": 0
+  },
+  "test_cases": [
+    {
+      "nodeid": "src/sar_drone_sim/test/test_usar_verification.py::test_wgs84_geodesy_cu_unam",
+      "name": "test_wgs84_geodesy_cu_unam",
+      "status": "PASSED"
+    },
+    {
+      "nodeid": "src/sar_drone_sim/test/test_usar_verification.py::test_r3_classification_human_vs_animal_and_hazards",
+      "name": "test_r3_classification_human_vs_animal_and_hazards",
+      "status": "PASSED"
+    },
+    {
+      "nodeid": "src/sar_drone_sim/test/test_usar_verification.py::test_mop08_johnson_pixels_at_10m",
+      "name": "test_mop08_johnson_pixels_at_10m",
+      "status": "PASSED"
+    },
+    {
+      "nodeid": "src/sar_drone_sim/test/test_usar_verification.py::test_r5_double_confirmation_rules",
+      "name": "test_r5_double_confirmation_rules",
+      "status": "PASSED"
+    },
+    {
+      "nodeid": "src/sar_drone_sim/test/test_usar_verification.py::test_nom107_geofence",
+      "name": "test_nom107_geofence",
+      "status": "PASSED"
+    },
+    {
+      "nodeid": "src/sar_drone_sim/test/test_usar_verification.py::test_thermal_detector_pipeline_r3_r5_r8_r20",
+      "name": "test_thermal_detector_pipeline_r3_r5_r8_r20",
+      "status": "PASSED"
+    },
+    {
+      "nodeid": "src/sar_drone_sim/test/test_usar_verification.py::test_flight_manager_failsafes_redundancy_and_ground_energy",
+      "name": "test_flight_manager_failsafes_redundancy_and_ground_energy",
+      "status": "PASSED"
+    },
+    {
+      "nodeid": "src/sar_drone_sim/test/test_usar_verification.py::test_sdf_models_and_4_collapse_patterns",
+      "name": "test_sdf_models_and_4_collapse_patterns",
+      "status": "PASSED"
+    }
+  ],
+  "scope_matrix": [
+    {
+      "id": "R1 / C02, C16",
+      "desc": "Deteccion termica offline consciente/inconsciente",
+      "scope": "En alcance (Gemelo)",
+      "status": "VERIFICADO (SiL)"
+    },
+    {
+      "id": "R3",
+      "desc": "Distincion humano vs. animal/fuego/vehiculo",
+      "scope": "En alcance (Gemelo)",
+      "status": "VERIFICADO (SiL)"
+    },
+    {
+      "id": "R4 / MOP-10",
+      "desc": "Geolocalizacion 3D y WGS84 <= 5 m",
+      "scope": "En alcance (Gemelo)",
+      "status": "VERIFICADO (SiL)"
+    },
+    {
+      "id": "R5 / C18 / MOP-07",
+      "desc": "Confirmacion estricta desde 2 vistas (>=45 deg o >=5 m dZ)",
+      "scope": "En alcance (Gemelo)",
+      "status": "VERIFICADO (SiL)"
+    },
+    {
+      "id": "R7 / C07, C08",
+      "desc": "Operacion remota FPV + 2da pantalla Observador",
+      "scope": "En alcance (Gemelo)",
+      "status": "VERIFICADO (SiL)"
+    },
+    {
+      "id": "R8 / MOP-11, MOP-12",
+      "desc": "Registro completo con senal, tiempo y respaldo SD",
+      "scope": "En alcance (Gemelo)",
+      "status": "VERIFICADO (SiL)"
+    },
+    {
+      "id": "R9 / C19",
+      "desc": "Escenario con 4 patrones: Panque, En V, Inclinado, Voladizo",
+      "scope": "En alcance (Gemelo)",
+      "status": "VERIFICADO (SDF/HUD)"
+    },
+    {
+      "id": "R13 / R21 / R29 / GS-03",
+      "desc": "Energia terrestre >= 4 h + rotacion de baterias 24 h",
+      "scope": "En alcance (Modelo)",
+      "status": "VERIFICADO (Modelo)"
+    },
+    {
+      "id": "R18 / R10",
+      "desc": "Indicacion POSITIVO/NEGATIVO, confianza y tiempo de inspeccion",
+      "scope": "En alcance (Gemelo)",
+      "status": "VERIFICADO (SiL)"
+    },
+    {
+      "id": "R20 / MOP-13",
+      "desc": "Cola offline y envio con ACK al Puesto de Comando <= 60 s",
+      "scope": "En alcance (Sim. local)",
+      "status": "VERIFICADO (SiL)"
+    },
+    {
+      "id": "R25 / ENT-03 / NOM-107",
+      "desc": "Redundancia PRIMARY->BACKUP->LOST, RTH, Kill Switch y Geocerca",
+      "scope": "En alcance (Gemelo)",
+      "status": "VERIFICADO (SiL)"
+    },
+    {
+      "id": "EIP Etapa 1",
+      "desc": "Masa Micro <= 2 kg y relacion Empuje/Peso >= 2.0",
+      "scope": "En alcance (SDF)",
+      "status": "VERIFICADO (Modelo)"
+    },
+    {
+      "id": "R6, R11",
+      "desc": "Deteccion bajo concreto / profundidad en escombro",
+      "scope": "Fuera de alcance del prototipo",
+      "status": "NO APLICA (MCR)"
+    },
+    {
+      "id": "R16, R17, R22, R23, R32",
+      "desc": "Ruido dB(A), temp. superficial, caida/vibracion, camara climatica, polvo",
+      "scope": "Fuera de alcance del Gemelo",
+      "status": "PENDIENTE FASE D (Hardware)"
+    },
+    {
+      "id": "R12, R15, R19, R27",
+      "desc": "Despliegue fisico, transporte 2 personas, curso NIST, cambio modular",
+      "scope": "Fuera de alcance del Gemelo",
+      "status": "PENDIENTE FASE D (Campo)"
+    },
+    {
+      "id": "R33, R34, R35, R36",
+      "desc": "Login PIN/cifrado produccion y tramites CRT/AFAC/INEGI",
+      "scope": "Fuera de alcance del Gemelo",
+      "status": "PENDIENTE FASE C/D"
+    }
+  ]
+}
